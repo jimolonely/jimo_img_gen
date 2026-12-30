@@ -10,6 +10,23 @@
 - 图片完全由 Pillow 的几何绘制生成（线条、色块、气泡、文字排版），可复现、可离线重绘、可逐层改写；
 - 角色、配色、场景元素由分镜定义，因此多页之间风格统一、角色连贯。
 
+## 两种出图能力：单张 / 批量
+
+单张与批量是**两个独立功能**，命令行、HTTP 接口、Web 页面都分开：
+
+| 能力 | 含义 | 命令行 | HTTP |
+| --- | --- | --- | --- |
+| 单张 | 一段文字 -> 一张图 | `python -m img_gen one` | `POST /api/images/one` |
+| 批量 | 一段故事 / 多段文本 -> 一组连贯的图 | `python -m img_gen gen` | `POST /api/images/batch` |
+
+批量有两种输入：`--story/--file`（整段故事，模型自己分页）或 `texts`（**逐段文本，一段一页**，
+页数与段落数严格一致，供视频分镜等对上镜头）。
+
+渲染模式 `--mode`：
+
+- `page`：完整漫画页（页眉 + 画面 + 对白气泡 + 页脚大标题和旁白），默认 1080×1440；
+- `panel`：**纯画面**，满幅无排版文字，尺寸可自定义（视频用 1080×1920），给下游二次加工用。
+
 ## 快速开始
 
 ```bash
@@ -17,7 +34,7 @@ cd /data/home/peng.wang09/workspace/self/jimo_img_gen
 
 # 1. 依赖（Python >= 3.11）
 python3.11 -m venv .venv
-.venv/bin/pip install -r requirements.txt      # 只有 Pillow
+.venv/bin/pip install -r requirements.txt      # Pillow + FastAPI/uvicorn
 
 # 2. 配置密钥（已放在 .env，不要提交到仓库）
 cat .env
@@ -30,6 +47,10 @@ cat .env
 
 # 4. 打开预览页
 #    out/demo/index.html
+
+# 5. 启动 Web + API 服务
+.venv/bin/python -m img_gen serve --host 127.0.0.1 --port 7861
+#    网页 http://127.0.0.1:7861/   接口文档 http://127.0.0.1:7861/docs
 ```
 
 输出目录结构：
@@ -45,10 +66,17 @@ out/demo/
 ## 命令行
 
 ```bash
-# 从故事文件生成
+# 单张：一段文字 -> 一张图（默认完整漫画页）
+python -m img_gen one -t "雨夜，守塔人独自站在灯塔顶端" --style anime_jp -o out/one
+
+# 单张：只出画面（无页眉页脚文字），9:16，给视频用
+python -m img_gen one -t "雨夜，守塔人独自站在灯塔顶端" --style anime_jp \
+    --mode panel --size 1080x1920 -o out/one_panel
+
+# 批量：从故事文件生成
 python -m img_gen gen --file examples/story.md --pages 6 --style anime_jp -o out/demo
 
-# 直接给一段文本（适合短故事）
+# 批量：直接给一段文本（适合短故事）
 python -m img_gen gen --story "雨夜里，邮差把最后一封信塞进了旧门缝……" --pages 4
 
 # 只生成分镜，不出图
@@ -56,6 +84,9 @@ python -m img_gen gen --file examples/story.md --pages 6 --only-plan -o out/plan
 
 # 用已有分镜换风格重绘（全部由 Python 绘制，不调用模型，秒级完成）
 python -m img_gen draw --plan out/demo/plan.json --style warm_paper -o out/demo_paper
+
+# 启动服务
+python -m img_gen serve --host 127.0.0.1 --port 7861
 
 # 查看可用风格
 python -m img_gen styles
@@ -67,9 +98,81 @@ python -m img_gen styles
 | --- | --- |
 | `--pages/-p` | 页数，默认 6 |
 | `--style` | 见下表，默认 `clean_light` |
+| `--mode` | `page`（完整漫画页）/ `panel`（纯画面） |
+| `--size` | 尺寸，如 `1080x1440`、`1080x1920` |
 | `--out/-o` | 输出目录 |
 | `--provider` | `deepseek`（默认）/ `openai_compatible` / `mock`（离线演示，不联网） |
 | `--note` | 给分镜师的额外要求，例如 "每页只出现一个人物，不要出现文字招牌" |
+
+## HTTP 服务（Web + API）
+
+`.venv/bin/python -m img_gen serve` 启动后：
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/` | 网页（单张 / 批量两个面板） |
+| GET | `/docs` | OpenAPI 交互文档 |
+| GET | `/api/health` | 健康检查（provider、是否配了 key、风格列表） |
+| GET | `/api/styles` | 可用风格 |
+| POST | `/api/images/one` | **单张**：一段文本 -> 一张图 |
+| POST | `/api/images/batch` | **批量**：`story` 或 `texts` -> 一组图 |
+| GET | `/files/{job_id}/{file}` | 取图 / plan.json / 预览页 |
+| GET | `/api/jobs/{job_id}` | 该次任务的元信息 |
+
+单张请求：
+
+```bash
+curl -s -X POST http://127.0.0.1:7861/api/images/one \
+  -H 'Content-Type: application/json' \
+  -d '{"text":"黄昏，守塔人拎着灯爬上湿滑的石阶。","style":"warm_paper",
+       "mode":"panel","size":"1080x1920"}'
+```
+
+批量请求（逐段文本，一段一页；也可用 `story` + `pages`）：
+
+```bash
+curl -s -X POST http://127.0.0.1:7861/api/images/batch \
+  -H 'Content-Type: application/json' \
+  -d '{"texts":["凌晨三点，塔下的木门被敲响。","门外没有人，只有一封被雨泡软的旧信。"],
+       "style":"anime_jp","mode":"panel","size":"1080x1920"}'
+```
+
+返回结构（两个接口一致）：
+
+```json
+{
+  "job_id": "20261230_154640_c83364",
+  "title": "黄昏守塔人",
+  "style": "warm_paper", "style_label": "暖调纸质（米色底 + 衬线字）",
+  "mode": "panel", "size": [1080, 1920], "count": 1,
+  "images": [{"index": 1, "name": "page_01.png",
+              "url": "http://127.0.0.1:7861/files/20261230_154640_c83364/page_01.png",
+              "title": "风与灯", "narration": "……"}],
+  "plan_url": ".../plan.json", "preview_url": ".../index.html",
+  "elapsed": 5.93
+}
+```
+
+字段说明：`mode` 取 `page`/`panel`；`size` 支持 `"1080x1920"` 字符串；`provider` 可传 `mock` 离线试跑；
+`texts` 上限 24 段、单段 800 字；出错时返回 `{"detail": "..."}`（模型侧失败是 502，参数错误是 400）。
+
+## 与 jimo_video_gen 集成
+
+`/home/peng.wang09/workspace/self/jimo_video_gen` 已经把「生成图片」这一段整体换成调用本服务：
+
+```
+文案 -> video_gen 切镜头 -> img_gen 批量出图(panel, 1080x1920) -> TTS -> ffmpeg 合成
+```
+
+- video_gen 侧新增 `providers/imggen_service.py`（`ImageProvider` 实现），
+  `generate()` 调 `/api/images/one`，`generate_batch()` 调 `/api/images/batch`（一次请求出整组镜头图，
+  跨镜头人物/画风连贯）；服务不可用时自动退回本地占位图，不中断出片。
+- `config.json` 的 `image_provider` 改为 `imggen`；服务地址优先级：
+  `IMG_GEN_BASE_URL` 环境变量 > `config.json: img_gen_base_url` > `http://127.0.0.1:7861`。
+- video_gen 也把「单张配图」「批量配图」拆成两个接口：`POST /api/images/one`、`POST /api/images/batch`，
+  网页上是独立面板；`POST /api/generate`（出视频）内部复用批量配图。
+
+启动顺序：先 `python -m img_gen serve`（7861），再 `python app.py`（video_gen，7860）。
 
 ## 六种风格
 
@@ -131,11 +234,12 @@ mirror stairs crystal orbit portal butterfly lantern
 
 ```
 img_gen/
-├── config.py          # .env 读取、字体路径、页面尺寸
+├── config.py          # .env 读取、字体路径、页面尺寸、服务监听
 ├── schema.py          # 分镜数据模型 + 容错清洗
 ├── planner.py         # 提示词（系统提示 + 元素词汇表）与分镜生成
-├── pipeline.py        # 端到端管线：故事 → 分镜 → 图片 → HTML 预览
-├── cli.py             # 命令行
+├── pipeline.py        # 管线：generate / generate_from_texts / generate_one / render_board
+├── service.py         # FastAPI：Web 页面 + 单张/批量接口
+├── cli.py             # 命令行（one / gen / draw / serve / styles）
 ├── __main__.py
 ├── llm/
 │   ├── base.py        # TextModel 接口、OpenAI 兼容实现、JSON 提取
@@ -145,8 +249,10 @@ img_gen/
     ├── canvas.py      # 画布、渐变、发光、曲线、中英混排换行
     ├── elements.py    # 40 个场景元素画法（雨、雾、灯塔、城市、信……）
     ├── character.py   # 人物几何拼装 + 站位/景别
-    ├── page.py        # 单页排版：页眉/画面/气泡/页脚
+    ├── page.py        # 单页排版：render() 完整页 / render_panel() 纯画面
     └── styles/        # 6 种风格（调色板 + 可覆写绘制钩子）
+
+web/index.html         # 服务自带的网页（单张 / 批量）
 ```
 
 排版固定为「页眉 → 画面区 → 页脚大标题 + 旁白」，气泡自动避让与错开，旁白自动换行并按页高收缩。

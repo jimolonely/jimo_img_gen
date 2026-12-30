@@ -62,6 +62,9 @@ class Settings:
     timeout: float = 180.0
     out_dir: Path = field(default_factory=lambda: PROJECT_ROOT / "out")
     page_size: tuple[int, int] = (1080, 1440)
+    # HTTP 服务
+    host: str = "127.0.0.1"
+    port: int = 7861
     # 字体族 -> 字体文件
     sans_font: str = ""
     serif_font: str = ""
@@ -80,6 +83,8 @@ class Settings:
             model=os.environ.get("DEEPSEEK_MODEL") or os.environ.get("LLM_MODEL") or "deepseek-chat",
             provider=os.environ.get("LLM_PROVIDER", "deepseek"),
             out_dir=out_path,
+            host=os.environ.get("IMG_GEN_HOST") or os.environ.get("HOST") or "127.0.0.1",
+            port=int(os.environ.get("IMG_GEN_PORT") or os.environ.get("PORT") or 7861),
             sans_font=_first_existing(SANS_FONTS),
             serif_font=_first_existing(SERIF_FONTS),
         )

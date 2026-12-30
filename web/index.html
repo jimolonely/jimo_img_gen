@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jimo Img Gen · 分镜绘制服务</title>
+<style>
+  :root { --bg:#0f1115; --card:#181b22; --line:#2a2f3a; --text:#e8eaf0; --muted:#9aa2b1; --accent:#f0c987; --blue:#5b9bff; }
+  * { box-sizing: border-box; }
+  body { margin:0; padding:32px 20px 64px; background:var(--bg); color:var(--text);
+         font-family:"Noto Sans CJK SC", -apple-system, "Segoe UI", sans-serif; }
+  header { max-width:1160px; margin:0 auto 24px; }
+  h1 { margin:0 0 6px; font-size:26px; letter-spacing:1px; }
+  .sub { color:var(--muted); font-size:13px; line-height:1.8; }
+  .sub code { background:#000; padding:1px 5px; border-radius:4px; color:var(--accent); }
+  .cards { max-width:1160px; margin:0 auto; display:grid; gap:20px; grid-template-columns:1fr 1fr; }
+  @media (max-width:900px) { .cards { grid-template-columns:1fr; } }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:18px 18px 20px; }
+  .card h2 { margin:0 0 4px; font-size:16px; display:flex; align-items:center; gap:8px; }
+  .tag { font-size:11px; color:#0f1115; background:var(--accent); padding:2px 7px; border-radius:99px; font-weight:700; }
+  .tag.alt { background:var(--blue); color:#fff; }
+  .hint { color:var(--muted); font-size:12px; margin:0 0 12px; line-height:1.7; }
+  label { display:block; margin:12px 0 5px; font-size:12px; color:var(--muted); }
+  textarea, select, input[type=number] { width:100%; background:#0d0f13; color:var(--text);
+         border:1px solid var(--line); border-radius:7px; padding:9px 10px; font-size:14px;
+         font-family:inherit; }
+  textarea { min-height:96px; resize:vertical; line-height:1.65; }
+  .row { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  .row3 { display:grid; grid-template-columns:1fr 1fr 1fr; gap:10px; }
+  .seg { display:flex; gap:6px; margin-top:6px; }
+  .seg button { flex:1; background:#0d0f13; color:var(--muted); border:1px solid var(--line);
+                border-radius:7px; padding:7px 8px; font-size:12px; cursor:pointer; }
+  .seg button.on { border-color:var(--accent); color:var(--accent); }
+  .actions { margin-top:16px; display:flex; align-items:center; gap:10px; }
+  .btn { border:none; border-radius:8px; padding:10px 18px; font-size:14px; cursor:pointer;
+         background:var(--accent); color:#14161b; font-weight:600; }
+  .btn.grey { background:#262b35; color:var(--text); font-weight:500; }
+  .btn:disabled { opacity:.55; cursor:progress; }
+  .status { font-size:12px; color:var(--muted); }
+  .status.err { color:#ff8b8b; }
+  .out { margin-top:16px; display:none; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(180px, 1fr)); gap:12px; }
+  figure { margin:0; background:#0d0f13; border:1px solid var(--line); border-radius:8px; overflow:hidden; }
+  figure img { width:100%; display:block; }
+  figcaption { padding:8px 10px; font-size:11px; color:var(--muted); }
+  figcaption a { color:var(--accent); text-decoration:none; }
+  .links { margin-top:12px; font-size:12px; color:var(--muted); }
+  .links a { color:var(--blue); text-decoration:none; margin-right:14px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Jimo Img Gen</h1>
+  <div class="sub">
+    文本模型只负责写分镜，图片由 Python 几何绘制生成 —— 单张与批量是两个独立接口：
+    <code>POST /api/images/one</code> · <code>POST /api/images/batch</code>
+  </div>
+</header>
+
+<div class="cards">
+  <!-- 单张 -->
+  <section class="card">
+    <h2>单张配图 <span class="tag">one</span></h2>
+    <p class="hint">一段文字 -> 一张图。适合封面、单镜头配图、临时插图。</p>
+    <label>文字内容</label>
+    <textarea id="one-text" placeholder="例：凌晨三点，守塔人独自站在灯塔顶端，海面被风揉皱。"></textarea>
+    <div class="row3">
+      <div>
+        <label>风格</label>
+        <select id="one-style" class="style-select"></select>
+      </div>
+      <div>
+        <label>模式</label>
+        <select id="one-mode">
+          <option value="page">完整漫画页</option>
+          <option value="panel" selected>纯画面</option>
+        </select>
+      </div>
+      <div>
+        <label>尺寸</label>
+        <select id="one-size">
+          <option value="1080x1440">1080×1440 (3:4)</option>
+          <option value="1080x1920" selected>1080×1920 (9:16)</option>
+          <option value="1440x1080">1440×1080 (4:3)</option>
+          <option value="1024x1024">1024×1024 (1:1)</option>
+        </select>
+      </div>
+    </div>
+    <div class="actions">
+      <button class="btn" id="one-btn">生成单张</button>
+      <span class="status" id="one-status"></span>
+    </div>
+    <div class="out" id="one-out"></div>
+  </section>
+
+  <!-- 批量 -->
+  <section class="card">
+    <h2>批量分镜 <span class="tag alt">batch</span></h2>
+    <p class="hint">故事拆页，或每行一段逐页生成；同一组图风格统一、角色连贯。</p>
+    <div class="seg" id="batch-mode">
+      <button data-mode="story" class="on">按故事分页</button>
+      <button data-mode="lines">按行分段（一行一页）</button>
+    </div>
+    <label id="batch-label">故事文本</label>
+    <textarea id="batch-text" placeholder="把一段故事粘贴进来，会自动拆成多页……"></textarea>
+    <div class="row3">
+      <div>
+        <label>风格</label>
+        <select id="batch-style" class="style-select"></select>
+      </div>
+      <div>
+        <label>页数</label>
+        <input type="number" id="batch-pages" value="6" min="1" max="24">
+      </div>
+      <div>
+        <label>尺寸</label>
+        <select id="batch-size">
+          <option value="1080x1440" selected>1080×1440 (3:4)</option>
+          <option value="1080x1920">1080×1920 (9:16)</option>
+          <option value="1440x1080">1440×1080 (4:3)</option>
+        </select>
+      </div>
+    </div>
+    <div class="actions">
+      <button class="btn" id="batch-btn">生成一组图</button>
+      <span class="status" id="batch-status"></span>
+    </div>
+    <div class="out" id="batch-out"></div>
+  </section>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+
+async function loadStyles() {
+  const r = await fetch('/api/styles');
+  const data = await r.json();
+  document.querySelectorAll('.style-select').forEach(sel => {
+    sel.innerHTML = data.styles.map(s => `<option value="${s.id}">${s.label}</option>`).join('');
+  });
+}
+
+function renderResult(host, data, status) {
+  const cards = data.images.map(img => `
+    <figure>
+      <img src="${img.url}" alt="${img.name}">
+      <figcaption>#${img.index} ${img.title || ''}<br><a href="${img.url}" target="_blank">原图</a></figcaption>
+    </figure>`).join('');
+  host.innerHTML = `<div class="grid">${cards}</div>
+    <div class="links">
+      <a href="${data.preview_url || '#'}" target="_blank">预览页</a>
+      <a href="${data.plan_url}" target="_blank">plan.json</a>
+      <span>${data.style_label} · ${data.size.join('×')} · ${data.count} 张 · ${data.elapsed}s</span>
+    </div>`;
+  host.style.display = 'block';
+  status.className = 'status';
+  status.textContent = `完成：${data.count} 张`;
+}
+
+async function run(kind) {
+  const one = kind === 'one';
+  const btn = $(one ? 'one-btn' : 'batch-btn');
+  const status = $(one ? 'one-status' : 'batch-status');
+  const out = $(one ? 'one-out' : 'batch-out');
+  const text = $(one ? 'one-text' : 'batch-text').value.trim();
+  if (!text) { status.className = 'status err'; status.textContent = '请先输入文字'; return; }
+
+  let url, body;
+  if (one) {
+    url = '/api/images/one';
+    body = { text, style: $('one-style').value, mode: $('one-mode').value, size: $('one-size').value };
+  } else {
+    url = '/api/images/batch';
+    const mode = $('batch-mode').querySelector('button.on').dataset.mode;
+    body = { style: $('batch-style').value, size: $('batch-size').value,
+             mode: 'page', provider: null };
+    if (mode === 'lines') {
+      body.texts = text.split('\n').map(s => s.trim()).filter(Boolean);
+    } else {
+      body.story = text;
+      body.pages = parseInt($('batch-pages').value, 10) || 6;
+    }
+  }
+
+  btn.disabled = true;
+  status.className = 'status';
+  status.textContent = '生成中（调用文本模型 + 绘制，可能需要几十秒）…';
+  try {
+    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                 body: JSON.stringify(body) });
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.detail || ('HTTP ' + r.status));
+    renderResult(out, data, status);
+  } catch (e) {
+    status.className = 'status err';
+    status.textContent = '失败：' + e.message;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+$('one-btn').onclick = () => run('one');
+$('batch-btn').onclick = () => run('batch');
+
+$('batch-mode').onclick = e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  $('batch-mode').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
+  const lines = b.dataset.mode === 'lines';
+  $('batch-label').textContent = lines ? '逐段文本（一行一页）' : '故事文本';
+  $('batch-pages').disabled = lines;
+  $('batch-text').placeholder = lines
+    ? '第一行\t第二行\t……每行生成一页'
+    : '把一段故事粘贴进来，会自动拆成多页……';
+};
+
+loadStyles();
+</script>
+</body>
+</html>

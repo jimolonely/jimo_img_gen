@@ -126,9 +126,20 @@ class PageRenderer:
         style.page_overlay(canvas, rng, lay.art)
         return page.convert("RGB")
 
+    def render_panel(self, board: Storyboard, panel: Panel) -> Image.Image:
+        """只画画面本身（不画页眉/页脚/标题/旁白/气泡），用于视频分镜配图。"""
+        rng = random.Random(hash((panel.index, board.title, "panel")) & 0xFFFFFFFF)
+        box = (0.0, 0.0, float(self.size[0]), float(self.size[1]))
+        art = self._render_art(board, panel, rng, box=box)
+        canvas = Canvas(art, rng)
+        canvas.fonts = self.fonts
+        self.style.page_overlay(canvas, rng, box)
+        return art.convert("RGB")
+
     # ---------- 画面 ----------
-    def _render_art(self, board: Storyboard, panel: Panel, rng: random.Random) -> Image.Image:
-        x0, y0, x1, y1 = self.layout.art
+    def _render_art(self, board: Storyboard, panel: Panel, rng: random.Random,
+                    box: tuple[float, float, float, float] | None = None) -> Image.Image:
+        x0, y0, x1, y1 = box or self.layout.art
         art = Image.new("RGB", (int(x1 - x0), int(y1 - y0)), "#FFFFFF")
         c = Canvas(art, rng)
         c.fonts = self.fonts

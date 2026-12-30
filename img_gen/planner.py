@@ -73,21 +73,43 @@ SYSTEM_PROMPT = f"""你是一位资深漫画分镜师兼美术指导。你会把
 
 @dataclass
 class PlanRequest:
-    story: str
+    story: str = ""
     page_count: int = 6
     style: str = "clean_light"
     language: str = "zh"
     extra: str = ""
+    # 逐页文本：给了就按「每段文本 = 每页」出分镜（视频分镜、批量配图用）
+    texts: list[str] | None = None
+    title: str = ""
 
 
 def build_user_prompt(request: PlanRequest) -> str:
     style_desc = STYLE_DESCRIPTIONS.get(request.style, request.style)
-    return f"""请为下面这段故事生成 {request.page_count} 页分镜。
-
-风格：{request.style}（{style_desc}）
+    common = f"""风格：{request.style}（{style_desc}）
 文字语言：{request.language}
 补充要求：{request.extra or "无"}
+"""
+    if request.texts:
+        rows = "\n".join(
+            f"第 {i + 1} 页 · 对应原文：{text.strip()}" for i, text in enumerate(request.texts)
+        )
+        title_hint = f"作品标题请用：{request.title}\n" if request.title else ""
+        return f"""请为下面 {len(request.texts)} 段文本逐段生成分镜，页数必须严格等于 {len(request.texts)}，
+且第 i 页只表现第 i 段原文的内容。
 
+{common}{title_hint}
+分段文本（按顺序，一段一页）：
+{rows}
+
+完整上下文（仅供理解人物与情境，不要新增页面、不要合并分段）：
+---
+{request.story.strip() or "（同上面的分段文本）"}
+---
+"""
+
+    return f"""请为下面这段故事生成 {request.page_count} 页分镜。
+
+{common}
 故事文本：
 ---
 {request.story.strip()}
@@ -97,9 +119,13 @@ def build_user_prompt(request: PlanRequest) -> str:
 
 def plan_storyboard(model: TextModel, request: PlanRequest) -> tuple[Storyboard, str]:
     """调用文本模型，返回清洗后的分镜与本页使用的原始 JSON。"""
+    if request.texts:
+        request.page_count = len(request.texts)
     raw = model.chat(SYSTEM_PROMPT, build_user_prompt(request), json_mode=True)
     data = extract_json(raw)
     board = Storyboard.from_dict(data)
+    if request.title:
+        board.title = request.title
     if request.page_count > 0:
         board.panels = board.panels[: request.page_count]
     return board, json.dumps(board.to_dict(), ensure_ascii=False, indent=2)
